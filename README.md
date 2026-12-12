@@ -40,21 +40,18 @@ _In this project we have worked on the problem of human detection,face detection
 ## Installation 
 
 ## Python
-Don't forget to install the necessary libraries described in the install paragraph above.
 
-First you need to run the create_face_model.py file, which uses the images in /data to create a .yaml file
-* In the project folder run 
-```sh 
-python create_face_model.py
-```
-* To run the python version of the code you have to put all the input videos in one folder and then provide the path of that folder as command line argument:
+Use local recordings that you own or have permission to process. The default CLI counts frames with significant movement. It runs without a display and leaves the recognition model unloaded. It saves no frames, cropped faces or prediction labels.
+
 ```sh
-python3 main.py /path/to/input/videos/  
+python -m pip install opencv-python-headless
+python main.py --videos /path/to/recordings
+python -m unittest discover -s tests
 ```
-Example- for our directory structure it is: 
-```sh
- python3 main.py /video 
-```
+
+The positional directory argument and `-v` are also accepted. Supported extensions are MP4, M4V, AVI, MKV, MOV and WebM. Readability depends on your OpenCV codecs. The program skips directories and symbolic links, reports a failed recording by index, continues to the next file and exits with a nonzero code if any recording failed. The first frame after a resolution change establishes a new motion baseline.
+
+The historical interactive recognition preview requires an explicit `--recognize` flag, a desktop installation of `opencv-contrib-python` in place of the headless package, `imutils`, and a local `model.yaml`. Only enable it with the informed consent of everyone shown. Press **Q** or **Escape** to exit the entire preview. Treat labels as experimental outputs.
 
 ## C++
 * To compile the C++ version of the code with openCV the command is:

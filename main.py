@@ -1,21 +1,33 @@
+"""Local video motion diagnostics and optional legacy recognition preview."""
 import argparse
-import glob
-import os
+import sys
 import time
+from pathlib import Path
 
 import cv2
-import imutils
-from imutils.object_detection import non_max_suppression
 
-subject_label = 1
+
+ROOT = Path(__file__).resolve().parent
+VIDEO_EXTENSIONS = {".mp4", ".avi", ".mov", ".mkv", ".m4v", ".webm"}
 font = cv2.FONT_HERSHEY_SIMPLEX
-list_of_videos = []
-cascade_path = "face_cascades/haarcascade_profileface.xml"
-face_cascade = cv2.CascadeClassifier(cascade_path)
-hog = cv2.HOGDescriptor()
-hog.setSVMDetector(cv2.HOGDescriptor_getDefaultPeopleDetector())
-recognizer = cv2.face.LBPHFaceRecognizer_create()
-count = 0
+
+
+def load_recognition_models():
+    global face_cascade, hog, recognizer, non_max_suppression
+    from imutils.object_detection import non_max_suppression
+
+    if not hasattr(cv2, "face"):
+        raise RuntimeError("The optional recognition preview needs opencv-contrib-python.")
+    model = ROOT / "model.yaml"
+    if not model.is_file():
+        raise RuntimeError("Missing local model.yaml.")
+    face_cascade = cv2.CascadeClassifier(str(ROOT / "face_cascades" / "haarcascade_profileface.xml"))
+    if face_cascade.empty():
+        raise RuntimeError("Could not load the profile cascade.")
+    hog = cv2.HOGDescriptor()
+    hog.setSVMDetector(cv2.HOGDescriptor_getDefaultPeopleDetector())
+    recognizer = cv2.face.LBPHFaceRecognizer_create()
+    recognizer.read(str(model))
 
 
 def detect_people(frame):
@@ -26,6 +38,8 @@ def detect_people(frame):
     Returns:
         processed frame
     """
+    if frame.shape[0] < 128 or frame.shape[1] < 64:
+        return frame
     (rects, weights) = hog.detectMultiScale(frame, winStride=(8, 8), padding=(16, 16), scale=1.06)
     rects = non_max_suppression(rects, probs=None, overlapThresh=0.65)
     for (x, y, w, h) in rects:
@@ -55,15 +69,10 @@ def recognize_face(frame_orginal, faces):
         label of predicted person
     """
     predict_label = []
-    predict_conf = []
     for x, y, w, h in faces:
         frame_orginal_grayscale = cv2.cvtColor(frame_orginal[y: y + h, x: x + w], cv2.COLOR_BGR2GRAY)
-        cv2.imshow("cropped", frame_orginal_grayscale)
-        predict_tuple = recognizer.predict(frame_orginal_grayscale)
-        a, b = predict_tuple
-        predict_label.append(a)
-        predict_conf.append(b)
-        print("Predition label, confidence: " + str(predict_tuple))
+        label, _ = recognizer.predict(frame_orginal_grayscale)
+        predict_label.append(label)
     return predict_label
 
 
@@ -102,84 +111,97 @@ def put_label_on_face(frame, faces, labels):
     return frame
 
 
-def background_subtraction(previous_frame, frame_resized_grayscale, min_area):
-    """
-    This function returns 1 for the frames in which the area
-    after subtraction with previous frame is greater than minimum area
-    defined.
-    Thus expensive computation of human detection face detection
-    and face recognition is not done on all the frames.
-    Only the frames undergoing significant amount of change (which is controlled min_area)
-    are processed for detection and recognition.
-    """
-    frameDelta = cv2.absdiff(previous_frame, frame_resized_grayscale)
-    thresh = cv2.threshold(frameDelta, 25, 255, cv2.THRESH_BINARY)[1]
-    thresh = cv2.dilate(thresh, None, iterations=2)
-    im2, cnts, hierarchy = cv2.findContours(thresh.copy(), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    temp = 0
-    for c in cnts:
-        # if the contour is too small, ignore it
-        if cv2.contourArea(c) > min_area:
-            temp = 1
-    return temp
+def background_subtraction(previous, current, min_area):
+    difference = cv2.absdiff(previous, current)
+    threshold = cv2.threshold(difference, 25, 255, cv2.THRESH_BINARY)[1]
+    threshold = cv2.dilate(threshold, None, iterations=2)
+    # OpenCV 3 and 4 both expose contours in the penultimate position.
+    contours = cv2.findContours(threshold, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[-2]
+    return int(any(cv2.contourArea(contour) > min_area for contour in contours))
 
 
-if __name__ == '__main__':
-    """
-    main function
-    """
-    ap = argparse.ArgumentParser()
-    ap.add_argument("-v", "--videos", required=True, help="path to videos directory")
-    args = vars(ap.parse_args())
-    path = args["videos"]
-    for f in os.listdir(path):
-        list_of_videos = glob.glob(os.path.join(os.path.abspath(path), f))
-        print(os.path.join(os.path.abspath(path), f) + "*.mp4")
-        print(list_of_videos)
-        if os.path.exists("model.yaml"):
-            recognizer.read("model.yaml")
-            for video in list_of_videos:
-                camera = cv2.VideoCapture(os.path.join(path, video))
-                grabbed, frame = camera.read()
-                print(frame.shape)
-                frame_resized = imutils.resize(frame, width=min(800, frame.shape[1]))
-                frame_resized_grayscale = cv2.cvtColor(frame_resized, cv2.COLOR_BGR2GRAY)
-                print(frame_resized.shape)
-
-                # defining min cuoff area
-                min_area = (3000 / 800) * frame_resized.shape[1]
-
-                while True:
-                    starttime = time.time()
-                    previous_frame = frame_resized_grayscale
-                    grabbed, frame = camera.read()
-                    if not grabbed:
-                        break
-                    frame_resized = imutils.resize(frame, width=min(800, frame.shape[1]))
-                    frame_resized_grayscale = cv2.cvtColor(frame_resized, cv2.COLOR_BGR2GRAY)
-                    temp = background_subtraction(previous_frame, frame_resized_grayscale, min_area)
-                    if temp == 1:
-                        frame_processed = detect_people(frame_resized)
-                        faces = detect_face(frame_resized_grayscale)
-                        if len(faces) > 0:
-                            frame_processed = draw_faces(frame_processed, faces)
-                            label = recognize_face(frame_resized, faces)
-                            frame_processed = put_label_on_face(frame_processed, faces, label)
-
-                        cv2.imshow("Detected Human and face", frame_processed)
-                        key = cv2.waitKey(1) & 0xFF
-                        if key == ord("q"):
-                            break
-                        endtime = time.time()
-                        print("Time to process a frame: " + str(starttime - endtime))
-                    else:
-                        count = count + 1
-                        print("Number of frame skipped in the video= " + str(count))
-
-                camera.release()
-                cv2.destroyAllWindows()
+def video_files(directory):
+    if not directory.is_dir():
+        raise ValueError("Provide a directory of local video files.")
+    return sorted(
+        path for path in directory.iterdir()
+        if path.is_file() and not path.is_symlink() and path.suffix.lower() in VIDEO_EXTENSIONS
+    )
 
 
-        else:
-            print("model file not found")
-        list_of_videos = []
+def inspect_video(path, *, recognize=False):
+    """Count motion frames without displaying or storing any image by default."""
+    capture = cv2.VideoCapture(str(path))
+    previous = None
+    frames = changed = 0
+    stopped = False
+    start = time.perf_counter()
+    try:
+        if not capture.isOpened():
+            raise ValueError("Cannot open video.")
+        while True:
+            ok, frame = capture.read()
+            if not ok or frame is None or frame.size == 0:
+                if frames == 0:
+                    raise ValueError("Video has no readable frames.")
+                break
+            frames += 1
+            if frame.shape[1] > 800:
+                height = max(1, round(frame.shape[0] * 800 / frame.shape[1]))
+                frame = cv2.resize(frame, (800, height), interpolation=cv2.INTER_AREA)
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            if previous is not None and previous.shape == gray.shape:
+                if background_subtraction(previous, gray, (3000 / 800) * gray.shape[1]):
+                    changed += 1
+                    if recognize:
+                        preview = detect_people(frame)
+                        faces = detect_face(gray)
+                        if len(faces):
+                            preview = draw_faces(preview, faces)
+                            preview = put_label_on_face(preview, faces, recognize_face(frame, faces))
+                        cv2.imshow("Detected Human and face", preview)
+            previous = gray
+            if recognize and cv2.waitKey(1) & 0xFF in (ord("q"), 27):
+                stopped = True
+                break
+    finally:
+        capture.release()
+    return frames, changed, time.perf_counter() - start, stopped
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("directory", nargs="?", type=Path)
+    source.add_argument("-v", "--videos", type=Path, help="directory of local recordings")
+    parser.add_argument("--recognize", action="store_true", help="show the legacy preview for consented footage")
+    args = parser.parse_args(argv)
+    try:
+        videos = video_files(args.videos or args.directory)
+        if not videos:
+            parser.error("No supported video files found.")
+        if args.recognize:
+            load_recognition_models()
+    except (OSError, ValueError, ImportError, RuntimeError, cv2.error) as error:
+        parser.error(str(error))
+
+    failed = False
+    try:
+        for index, video in enumerate(videos, 1):
+            try:
+                frames, changed, elapsed, stopped = inspect_video(video, recognize=args.recognize)
+            except (ValueError, cv2.error):
+                print(f"Video {index}: cannot process recording.", file=sys.stderr)
+                failed = True
+                continue
+            print(f"Video {index}: {frames} frames, {changed} with motion, {elapsed:.3f}s")
+            if stopped:
+                break
+    finally:
+        if args.recognize:
+            cv2.destroyAllWindows()
+    return int(failed)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
