@@ -43,6 +43,16 @@ _In this project we have worked on the problem of human detection,face detection
 
 Use local recordings that you own or have permission to process. The default CLI counts frames with significant movement. It runs without a display and leaves the recognition model unloaded. It saves no frames, cropped faces or prediction labels.
 
+Keep local recordings, frames, labels and models outside the checkout or in
+the ignored `private/` directory. Ignore rules only apply to untracked files.
+Review staged changes privately before publishing. Deleting a tracked file
+in a later commit leaves its earlier versions in Git.
+
+Use the full spelling of long options. The CLI omits paths and raw exception
+details from its error messages. Shell history, third-party decoder messages
+and individual timing reports can still be sensitive. Review them before
+sharing any logs.
+
 ```sh
 python -m pip install opencv-python-headless
 python main.py --videos /path/to/recordings

@@ -1,6 +1,26 @@
-<<<<<<< HEAD
-# Created by .ignore support plugin (hsz.mobi)
+# Local executables
 tracking
-=======
 main
->>>>>>> C++
+
+# Keep recordings, frames, private datasets and locally trained models out of Git.
+private/
+recordings/
+frames/
+*.[mM][pP]4
+*.[mM]4[vV]
+*.[aA][vV][iI]
+*.[mM][kK][vV]
+*.[mM][oO][vV]
+*.[wW][eE][bB][mM]
+*.[jJ][pP][gG]
+*.[jJ][pP][eE][gG]
+*.[pP][nN][gG]
+*.[pP][gG][mM]
+*.[bB][mM][pP]
+*.[nN][pP][yYzZ]
+*.[pP][kK][lL]
+model.yaml
+model.yml
+model.xml
+__pycache__/
+.venv/

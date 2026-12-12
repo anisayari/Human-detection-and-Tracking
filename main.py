@@ -169,8 +169,14 @@ def inspect_video(path, *, recognize=False):
     return frames, changed, time.perf_counter() - start, stopped
 
 
+class RecordingParser(argparse.ArgumentParser):
+    def error(self, message):
+        # argparse can echo an entire file path when a flag is mistyped.
+        super().error("Choose one local directory. Use --help for the supported options.")
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = RecordingParser(description=__doc__, allow_abbrev=False)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("directory", nargs="?", type=Path)
     source.add_argument("-v", "--videos", type=Path, help="directory of local recordings")
@@ -178,18 +184,24 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         videos = video_files(args.videos or args.directory)
-        if not videos:
-            parser.error("No supported video files found.")
-        if args.recognize:
+    except (OSError, ValueError):
+        parser.exit(2, "Cannot read the video directory. Check its location and permissions.\n")
+    if not videos:
+        parser.exit(2, "No supported video files found.\n")
+    if args.recognize:
+        try:
             load_recognition_models()
-    except (OSError, ValueError, ImportError, RuntimeError, cv2.error) as error:
-        parser.error(str(error))
+        except (OSError, ValueError, ImportError, RuntimeError, cv2.error):
+            parser.exit(2, "Preview unavailable. Check the local prerequisites in README.md.\n")
 
     failed = False
     try:
         for index, video in enumerate(videos, 1):
             try:
                 frames, changed, elapsed, stopped = inspect_video(video, recognize=args.recognize)
+            except (OSError, RuntimeError):
+                print(f"Video {index}: cannot continue processing.", file=sys.stderr)
+                return 1
             except (ValueError, cv2.error):
                 print(f"Video {index}: cannot process recording.", file=sys.stderr)
                 failed = True
@@ -199,7 +211,11 @@ def main(argv=None):
                 break
     finally:
         if args.recognize:
-            cv2.destroyAllWindows()
+            try:
+                cv2.destroyAllWindows()
+            except cv2.error:
+                print("Could not close the preview windows.", file=sys.stderr)
+                failed = True
     return int(failed)
 
 
